@@ -362,6 +362,94 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Checkout Sessions endpoint
+  app.get("/api/checkout-sessions", async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
+      const search = req.query.search as string;
+      const startingAfter = req.query.starting_after as string;
+
+      if (search) {
+        const searchLower = search.toLowerCase();
+        let allSessions: Stripe.Checkout.Session[] = [];
+        let hasMore = true;
+        let cursor: string | undefined = undefined;
+        
+        while (allSessions.length < 500 && hasMore) {
+          const params: Stripe.Checkout.SessionListParams = {
+            limit: 100,
+            expand: ['data.customer', 'data.payment_intent'],
+          };
+          if (cursor) {
+            params.starting_after = cursor;
+          }
+          
+          const batch = await stripe.checkout.sessions.list(params);
+          allSessions = allSessions.concat(batch.data);
+          hasMore = batch.has_more;
+          if (batch.data.length > 0) {
+            cursor = batch.data[batch.data.length - 1].id;
+          }
+        }
+        
+        const filteredData = allSessions.filter(session => {
+          if (session.id.toLowerCase().includes(searchLower)) return true;
+          if (session.customer_details?.email?.toLowerCase().includes(searchLower)) return true;
+          if (session.customer_details?.name?.toLowerCase().includes(searchLower)) return true;
+          
+          if (session.customer && typeof session.customer === 'object') {
+            const customer = session.customer as Stripe.Customer;
+            if (customer.id?.toLowerCase().includes(searchLower)) return true;
+            if (customer.email?.toLowerCase().includes(searchLower)) return true;
+            if (customer.name?.toLowerCase().includes(searchLower)) return true;
+          }
+          
+          if (session.metadata) {
+            for (const value of Object.values(session.metadata)) {
+              if (value?.toLowerCase().includes(searchLower)) return true;
+            }
+          }
+          
+          return false;
+        });
+        
+        const page = parseInt(startingAfter || '0');
+        const startIdx = page * limit;
+        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        
+        res.json({
+          data: paginatedData,
+          total: filteredData.length,
+          hasMore: nextPage !== null,
+          nextPage: nextPage,
+        });
+      } else {
+        const params: Stripe.Checkout.SessionListParams = {
+          limit: limit,
+          expand: ['data.customer', 'data.payment_intent'],
+        };
+
+        if (startingAfter) {
+          params.starting_after = startingAfter;
+        }
+
+        const sessions = await stripe.checkout.sessions.list(params);
+        const lastId = sessions.data.length > 0 ? sessions.data[sessions.data.length - 1].id : null;
+
+        res.json({
+          data: sessions.data,
+          total: sessions.data.length,
+          hasMore: sessions.has_more,
+          lastId: lastId,
+        });
+      }
+    } catch (error: any) {
+      console.error('Error fetching checkout sessions:', error);
+      res.status(500).json({ message: "Error fetching checkout sessions: " + error.message });
+    }
+  });
+
   const httpServer = createServer(app);
 
   return httpServer;

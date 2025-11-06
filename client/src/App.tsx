@@ -11,6 +11,7 @@ import Payments from "@/pages/payments";
 import Charges from "@/pages/charges";
 import Products from "@/pages/products";
 import Customers from "@/pages/customers";
+import CheckoutSessions from "@/pages/checkout-sessions";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -21,6 +22,7 @@ function Router() {
       <Route path="/charges" component={Charges} />
       <Route path="/products" component={Products} />
       <Route path="/customers" component={Customers} />
+      <Route path="/checkout-sessions" component={CheckoutSessions} />
       <Route component={NotFound} />
     </Switch>
   );

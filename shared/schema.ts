@@ -107,3 +107,24 @@ export const dashboardMetricsSchema = z.object({
 });
 
 export type DashboardMetrics = z.infer<typeof dashboardMetricsSchema>;
+
+// Checkout Session types
+export const checkoutSessionSchema = z.object({
+  id: z.string(),
+  payment_status: z.enum(['paid', 'unpaid', 'no_payment_required']),
+  status: z.enum(['complete', 'expired', 'open']).nullable(),
+  amount_total: z.number().nullable(),
+  currency: z.string().nullable(),
+  customer: z.string().nullable(),
+  customer_details: z.object({
+    email: z.string().nullable(),
+    name: z.string().nullable(),
+    phone: z.string().nullable(),
+  }).nullable(),
+  created: z.number(),
+  payment_intent: z.string().nullable(),
+  mode: z.enum(['payment', 'setup', 'subscription']),
+  metadata: z.record(z.string()),
+});
+
+export type CheckoutSession = z.infer<typeof checkoutSessionSchema>;
