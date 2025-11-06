@@ -35,6 +35,12 @@ export const chargeSchema = z.object({
     }).optional(),
   }).nullable(),
   receipt_url: z.string().nullable(),
+  receipt_email: z.string().nullable(),
+  billing_details: z.object({
+    email: z.string().nullable(),
+    name: z.string().nullable(),
+  }).nullable().optional(),
+  failure_message: z.string().nullable().optional(),
 });
 
 export type Charge = z.infer<typeof chargeSchema>;

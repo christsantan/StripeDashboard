@@ -9,6 +9,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import Dashboard from "@/pages/dashboard";
 import Payments from "@/pages/payments";
 import Charges from "@/pages/charges";
+import Transactions from "@/pages/transactions";
 import Products from "@/pages/products";
 import Customers from "@/pages/customers";
 import CheckoutSessions from "@/pages/checkout-sessions";
@@ -20,6 +21,7 @@ function Router() {
       <Route path="/" component={Dashboard} />
       <Route path="/payments" component={Payments} />
       <Route path="/charges" component={Charges} />
+      <Route path="/transactions" component={Transactions} />
       <Route path="/products" component={Products} />
       <Route path="/customers" component={Customers} />
       <Route path="/checkout-sessions" component={CheckoutSessions} />

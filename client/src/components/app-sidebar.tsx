@@ -1,4 +1,4 @@
-import { Home, CreditCard, DollarSign, Package, Users, ShoppingCart } from "lucide-react";
+import { Home, CreditCard, DollarSign, Package, Users, ShoppingCart, Receipt } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
   Sidebar,
@@ -17,6 +17,11 @@ const menuItems = [
     title: "Dashboard",
     url: "/",
     icon: Home,
+  },
+  {
+    title: "Transactions",
+    url: "/transactions",
+    icon: Receipt,
   },
   {
     title: "Payments",

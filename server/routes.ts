@@ -398,6 +398,90 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Transactions endpoint (enriched charges)
+  app.get("/api/transactions", async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
+      const search = req.query.search as string;
+      const startingAfter = req.query.starting_after as string;
+
+      if (search) {
+        const searchLower = search.toLowerCase();
+        let allCharges: Stripe.Charge[] = [];
+        let hasMore = true;
+        let cursor: string | undefined = undefined;
+        
+        while (allCharges.length < 500 && hasMore) {
+          const params: Stripe.ChargeListParams = {
+            limit: 100,
+            expand: ['data.customer', 'data.payment_method_details', 'data.refunds'],
+          };
+          if (cursor) {
+            params.starting_after = cursor;
+          }
+          
+          const batch = await stripe.charges.list(params);
+          allCharges = allCharges.concat(batch.data);
+          hasMore = batch.has_more;
+          if (batch.data.length > 0) {
+            cursor = batch.data[batch.data.length - 1].id;
+          }
+        }
+        
+        const filteredData = allCharges.filter(charge => {
+          if (charge.id.toLowerCase().includes(searchLower)) return true;
+          if (charge.description?.toLowerCase().includes(searchLower)) return true;
+          if (charge.receipt_email?.toLowerCase().includes(searchLower)) return true;
+          
+          if (charge.customer && typeof charge.customer === 'object') {
+            const customer = charge.customer as Stripe.Customer;
+            if (customer.email?.toLowerCase().includes(searchLower)) return true;
+            if (customer.name?.toLowerCase().includes(searchLower)) return true;
+          }
+          
+          if (charge.billing_details?.email?.toLowerCase().includes(searchLower)) return true;
+          if (charge.billing_details?.name?.toLowerCase().includes(searchLower)) return true;
+          
+          return false;
+        });
+        
+        const page = parseInt(startingAfter || '0');
+        const startIdx = page * limit;
+        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        
+        res.json({
+          data: paginatedData,
+          total: filteredData.length,
+          hasMore: nextPage !== null,
+          nextPage: nextPage,
+        });
+      } else {
+        const params: Stripe.ChargeListParams = {
+          limit: limit,
+          expand: ['data.customer', 'data.payment_method_details', 'data.refunds'],
+        };
+
+        if (startingAfter) {
+          params.starting_after = startingAfter;
+        }
+
+        const charges = await stripe.charges.list(params);
+        const lastId = charges.data.length > 0 ? charges.data[charges.data.length - 1].id : null;
+
+        res.json({
+          data: charges.data,
+          total: charges.data.length,
+          hasMore: charges.has_more,
+          lastId: lastId,
+        });
+      }
+    } catch (error: any) {
+      console.error('Error fetching transactions:', error);
+      res.status(500).json({ message: "Error fetching transactions: " + error.message });
+    }
+  });
+
   // Checkout Sessions endpoint
   app.get("/api/checkout-sessions", async (req, res) => {
     try {
