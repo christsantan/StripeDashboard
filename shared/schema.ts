@@ -1,18 +1,109 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+// Stripe Payment Intent types
+export const paymentIntentSchema = z.object({
+  id: z.string(),
+  amount: z.number(),
+  currency: z.string(),
+  status: z.enum(['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing', 'requires_capture', 'canceled', 'succeeded']),
+  customer: z.string().nullable(),
+  description: z.string().nullable(),
+  created: z.number(),
+  payment_method: z.string().nullable(),
+  receipt_email: z.string().nullable(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export type PaymentIntent = z.infer<typeof paymentIntentSchema>;
+
+// Stripe Charge types
+export const chargeSchema = z.object({
+  id: z.string(),
+  amount: z.number(),
+  amount_refunded: z.number(),
+  currency: z.string(),
+  status: z.string(),
+  customer: z.string().nullable(),
+  description: z.string().nullable(),
+  created: z.number(),
+  paid: z.boolean(),
+  refunded: z.boolean(),
+  payment_method_details: z.object({
+    type: z.string(),
+    card: z.object({
+      brand: z.string(),
+      last4: z.string(),
+    }).optional(),
+  }).nullable(),
+  receipt_url: z.string().nullable(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export type Charge = z.infer<typeof chargeSchema>;
+
+// Stripe Product types
+export const productSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  active: z.boolean(),
+  created: z.number(),
+  updated: z.number(),
+  default_price: z.string().nullable(),
+  images: z.array(z.string()),
+  metadata: z.record(z.string()),
+});
+
+export type Product = z.infer<typeof productSchema>;
+
+// Stripe Price types
+export const priceSchema = z.object({
+  id: z.string(),
+  product: z.string(),
+  active: z.boolean(),
+  currency: z.string(),
+  unit_amount: z.number().nullable(),
+  type: z.enum(['one_time', 'recurring']),
+  recurring: z.object({
+    interval: z.enum(['day', 'week', 'month', 'year']),
+    interval_count: z.number(),
+  }).nullable(),
+});
+
+export type Price = z.infer<typeof priceSchema>;
+
+// Stripe Customer types
+export const customerSchema = z.object({
+  id: z.string(),
+  email: z.string().nullable(),
+  name: z.string().nullable(),
+  description: z.string().nullable(),
+  created: z.number(),
+  balance: z.number(),
+  currency: z.string().nullable(),
+  metadata: z.record(z.string()),
+});
+
+export type Customer = z.infer<typeof customerSchema>;
+
+// Balance types
+export const balanceSchema = z.object({
+  available: z.array(z.object({
+    amount: z.number(),
+    currency: z.string(),
+  })),
+  pending: z.array(z.object({
+    amount: z.number(),
+    currency: z.string(),
+  })),
+});
+
+export type Balance = z.infer<typeof balanceSchema>;
+
+// Dashboard metrics
+export const dashboardMetricsSchema = z.object({
+  totalRevenue: z.number(),
+  paymentCount: z.number(),
+  customerCount: z.number(),
+  productCount: z.number(),
+});
+
+export type DashboardMetrics = z.infer<typeof dashboardMetricsSchema>;

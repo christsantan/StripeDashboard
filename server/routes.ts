@@ -1,13 +1,374 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
+import Stripe from "stripe";
+
+if (!process.env.STRIPE_SECRET_KEY) {
+  throw new Error('Missing required Stripe secret: STRIPE_SECRET_KEY');
+}
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
+  apiVersion: "2024-11-20.acacia",
+});
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  // Dashboard metrics endpoint
+  app.get("/api/metrics", async (req, res) => {
+    try {
+      const [paymentIntents, products, customers, balance] = await Promise.all([
+        stripe.paymentIntents.list({ limit: 100 }),
+        stripe.products.list({ limit: 100 }),
+        stripe.customers.list({ limit: 100 }),
+        stripe.balance.retrieve(),
+      ]);
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+      const totalRevenue = paymentIntents.data
+        .filter(pi => pi.status === 'succeeded')
+        .reduce((sum, pi) => sum + pi.amount, 0);
+
+      res.json({
+        totalRevenue,
+        paymentCount: paymentIntents.data.length,
+        customerCount: customers.data.length,
+        productCount: products.data.length,
+      });
+    } catch (error: any) {
+      console.error('Error fetching metrics:', error);
+      res.status(500).json({ message: "Error fetching metrics: " + error.message });
+    }
+  });
+
+  // Payment intents endpoint
+  app.get("/api/payments", async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
+      const search = req.query.search as string;
+      const startingAfter = req.query.starting_after as string;
+
+      if (search) {
+        // Fallback: fetch multiple pages and filter client-side since Stripe search has limitations
+        const searchLower = search.toLowerCase();
+        let allPayments: Stripe.PaymentIntent[] = [];
+        let hasMore = true;
+        let cursor: string | undefined = undefined;
+        
+        // Fetch up to 500 records to search through with expanded customer data
+        while (allPayments.length < 500 && hasMore) {
+          const params: Stripe.PaymentIntentListParams = {
+            limit: 100,
+            expand: ['data.customer'],
+          };
+          if (cursor) {
+            params.starting_after = cursor;
+          }
+          
+          const batch = await stripe.paymentIntents.list(params);
+          allPayments = allPayments.concat(batch.data);
+          hasMore = batch.has_more;
+          if (batch.data.length > 0) {
+            cursor = batch.data[batch.data.length - 1].id;
+          }
+        }
+        
+        const filteredData = allPayments.filter(pi => {
+          // Search across ID, description, customer ID
+          if (pi.id.toLowerCase().includes(searchLower)) return true;
+          if (pi.description?.toLowerCase().includes(searchLower)) return true;
+          
+          // Search in receipt email
+          if (pi.receipt_email?.toLowerCase().includes(searchLower)) return true;
+          
+          // Search in customer data (expanded)
+          if (pi.customer && typeof pi.customer === 'object') {
+            const customer = pi.customer as Stripe.Customer;
+            if (customer.id?.toLowerCase().includes(searchLower)) return true;
+            if (customer.email?.toLowerCase().includes(searchLower)) return true;
+            if (customer.name?.toLowerCase().includes(searchLower)) return true;
+          } else if (pi.customer && typeof pi.customer === 'string') {
+            // Fallback for customer ID string
+            if (pi.customer.toLowerCase().includes(searchLower)) return true;
+          }
+          
+          // Search in charges for billing details
+          if (pi.charges && pi.charges.data) {
+            for (const charge of pi.charges.data) {
+              if (charge.billing_details?.email?.toLowerCase().includes(searchLower)) return true;
+              if (charge.billing_details?.name?.toLowerCase().includes(searchLower)) return true;
+            }
+          }
+          
+          // Search in metadata
+          if (pi.metadata) {
+            for (const value of Object.values(pi.metadata)) {
+              if (value?.toLowerCase().includes(searchLower)) return true;
+            }
+          }
+          
+          return false;
+        });
+        
+        // Handle pagination of filtered results
+        const page = parseInt(startingAfter || '0');
+        const startIdx = page * limit;
+        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        
+        res.json({
+          data: paginatedData,
+          total: filteredData.length,
+          hasMore: nextPage !== null,
+          nextPage: nextPage,
+        });
+      } else {
+        // Regular list without search
+        const params: Stripe.PaymentIntentListParams = {
+          limit: limit,
+        };
+
+        if (startingAfter) {
+          params.starting_after = startingAfter;
+        }
+
+        const paymentIntents = await stripe.paymentIntents.list(params);
+        const lastId = paymentIntents.data.length > 0 ? paymentIntents.data[paymentIntents.data.length - 1].id : null;
+
+        res.json({
+          data: paymentIntents.data,
+          total: paymentIntents.data.length,
+          hasMore: paymentIntents.has_more,
+          lastId: lastId,
+        });
+      }
+    } catch (error: any) {
+      console.error('Error fetching payment intents:', error);
+      res.status(500).json({ message: "Error fetching payment intents: " + error.message });
+    }
+  });
+
+  // Charges endpoint
+  app.get("/api/charges", async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
+      const search = req.query.search as string;
+      const startingAfter = req.query.starting_after as string;
+
+      if (search) {
+        // Fallback: fetch multiple pages and filter client-side since Stripe search has limitations
+        const searchLower = search.toLowerCase();
+        let allCharges: Stripe.Charge[] = [];
+        let hasMore = true;
+        let cursor: string | undefined = undefined;
+        
+        // Fetch up to 500 records to search through with expanded customer data
+        while (allCharges.length < 500 && hasMore) {
+          const params: Stripe.ChargeListParams = {
+            limit: 100,
+            expand: ['data.customer'],
+          };
+          if (cursor) {
+            params.starting_after = cursor;
+          }
+          
+          const batch = await stripe.charges.list(params);
+          allCharges = allCharges.concat(batch.data);
+          hasMore = batch.has_more;
+          if (batch.data.length > 0) {
+            cursor = batch.data[batch.data.length - 1].id;
+          }
+        }
+        
+        const filteredData = allCharges.filter(charge => {
+          // Search across ID, description, customer ID
+          if (charge.id.toLowerCase().includes(searchLower)) return true;
+          if (charge.description?.toLowerCase().includes(searchLower)) return true;
+          
+          // Search in receipt email
+          if (charge.receipt_email?.toLowerCase().includes(searchLower)) return true;
+          
+          // Search in customer data (expanded)
+          if (charge.customer && typeof charge.customer === 'object') {
+            const customer = charge.customer as Stripe.Customer;
+            if (customer.id?.toLowerCase().includes(searchLower)) return true;
+            if (customer.email?.toLowerCase().includes(searchLower)) return true;
+            if (customer.name?.toLowerCase().includes(searchLower)) return true;
+          } else if (charge.customer && typeof charge.customer === 'string') {
+            // Fallback for customer ID string
+            if (charge.customer.toLowerCase().includes(searchLower)) return true;
+          }
+          
+          // Search in billing details
+          if (charge.billing_details?.email?.toLowerCase().includes(searchLower)) return true;
+          if (charge.billing_details?.name?.toLowerCase().includes(searchLower)) return true;
+          
+          // Search in metadata
+          if (charge.metadata) {
+            for (const value of Object.values(charge.metadata)) {
+              if (value?.toLowerCase().includes(searchLower)) return true;
+            }
+          }
+          
+          return false;
+        });
+        
+        // Handle pagination of filtered results
+        const page = parseInt(startingAfter || '0');
+        const startIdx = page * limit;
+        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        
+        res.json({
+          data: paginatedData,
+          total: filteredData.length,
+          hasMore: nextPage !== null,
+          nextPage: nextPage,
+        });
+      } else {
+        // Regular list without search
+        const params: Stripe.ChargeListParams = {
+          limit: limit,
+        };
+
+        if (startingAfter) {
+          params.starting_after = startingAfter;
+        }
+
+        const charges = await stripe.charges.list(params);
+        const lastId = charges.data.length > 0 ? charges.data[charges.data.length - 1].id : null;
+
+        res.json({
+          data: charges.data,
+          total: charges.data.length,
+          hasMore: charges.has_more,
+          lastId: lastId,
+        });
+      }
+    } catch (error: any) {
+      console.error('Error fetching charges:', error);
+      res.status(500).json({ message: "Error fetching charges: " + error.message });
+    }
+  });
+
+  // Products endpoint
+  app.get("/api/products", async (req, res) => {
+    try {
+      const search = req.query.search as string;
+
+      const products = await stripe.products.list({ limit: 100 });
+
+      let filteredData = products.data;
+      if (search) {
+        filteredData = filteredData.filter(product => 
+          product.name.toLowerCase().includes(search.toLowerCase()) ||
+          product.description?.toLowerCase().includes(search.toLowerCase())
+        );
+      }
+
+      // Fetch prices for products that have a default_price
+      const productsWithPrices = await Promise.all(
+        filteredData.map(async (product) => {
+          if (product.default_price) {
+            try {
+              const price = await stripe.prices.retrieve(product.default_price as string);
+              return { ...product, price };
+            } catch (error) {
+              return product;
+            }
+          }
+          return product;
+        })
+      );
+
+      res.json(productsWithPrices);
+    } catch (error: any) {
+      console.error('Error fetching products:', error);
+      res.status(500).json({ message: "Error fetching products: " + error.message });
+    }
+  });
+
+  // Customers endpoint
+  app.get("/api/customers", async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
+      const search = req.query.search as string;
+      const startingAfter = req.query.starting_after as string;
+
+      if (search) {
+        // Fallback: fetch multiple pages and filter client-side since Stripe search has limitations
+        const searchLower = search.toLowerCase();
+        let allCustomers: Stripe.Customer[] = [];
+        let hasMore = true;
+        let cursor: string | undefined = undefined;
+        
+        // Fetch up to 500 records to search through
+        while (allCustomers.length < 500 && hasMore) {
+          const params: Stripe.CustomerListParams = {
+            limit: 100,
+          };
+          if (cursor) {
+            params.starting_after = cursor;
+          }
+          
+          const batch = await stripe.customers.list(params);
+          allCustomers = allCustomers.concat(batch.data);
+          hasMore = batch.has_more;
+          if (batch.data.length > 0) {
+            cursor = batch.data[batch.data.length - 1].id;
+          }
+        }
+        
+        const filteredData = allCustomers.filter(customer => 
+          customer.id.toLowerCase().includes(searchLower) ||
+          customer.email?.toLowerCase().includes(searchLower) ||
+          customer.name?.toLowerCase().includes(searchLower)
+        );
+        
+        // Handle pagination of filtered results
+        const page = parseInt(startingAfter || '0');
+        const startIdx = page * limit;
+        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        
+        res.json({
+          data: paginatedData,
+          total: filteredData.length,
+          hasMore: nextPage !== null,
+          nextPage: nextPage,
+        });
+      } else {
+        // Regular list without search
+        const params: Stripe.CustomerListParams = {
+          limit: limit,
+        };
+
+        if (startingAfter) {
+          params.starting_after = startingAfter;
+        }
+
+        const customers = await stripe.customers.list(params);
+        const lastId = customers.data.length > 0 ? customers.data[customers.data.length - 1].id : null;
+
+        res.json({
+          data: customers.data,
+          total: customers.data.length,
+          hasMore: customers.has_more,
+          lastId: lastId,
+        });
+      }
+    } catch (error: any) {
+      console.error('Error fetching customers:', error);
+      res.status(500).json({ message: "Error fetching customers: " + error.message });
+    }
+  });
+
+  // Balance endpoint
+  app.get("/api/balance", async (req, res) => {
+    try {
+      const balance = await stripe.balance.retrieve();
+      res.json(balance);
+    } catch (error: any) {
+      console.error('Error fetching balance:', error);
+      res.status(500).json({ message: "Error fetching balance: " + error.message });
+    }
+  });
 
   const httpServer = createServer(app);
 
