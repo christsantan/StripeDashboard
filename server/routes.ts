@@ -7,7 +7,7 @@ if (!process.env.STRIPE_SECRET_KEY) {
 }
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-11-20.acacia",
+  apiVersion: "2025-10-29.clover",
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -86,14 +86,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           } else if (pi.customer && typeof pi.customer === 'string') {
             // Fallback for customer ID string
             if (pi.customer.toLowerCase().includes(searchLower)) return true;
-          }
-          
-          // Search in charges for billing details
-          if (pi.charges && pi.charges.data) {
-            for (const charge of pi.charges.data) {
-              if (charge.billing_details?.email?.toLowerCase().includes(searchLower)) return true;
-              if (charge.billing_details?.name?.toLowerCase().includes(searchLower)) return true;
-            }
           }
           
           // Search in metadata
