@@ -276,30 +276,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Customers endpoint
+  // Customers endpoint with enriched statistics
   app.get("/api/customers", async (req, res) => {
     try {
       const limit = Math.min(parseInt(req.query.limit as string) || 25, 100);
       const search = req.query.search as string;
       const startingAfter = req.query.starting_after as string;
 
+      const params: Stripe.CustomerListParams = {
+        limit: search ? 100 : limit,
+      };
+
+      if (startingAfter && !search) {
+        params.starting_after = startingAfter;
+      }
+
+      let allCustomers: Stripe.Customer[] = [];
+      
       if (search) {
-        // Fallback: fetch multiple pages and filter client-side since Stripe search has limitations
         const searchLower = search.toLowerCase();
-        let allCustomers: Stripe.Customer[] = [];
         let hasMore = true;
         let cursor: string | undefined = undefined;
         
-        // Fetch up to 500 records to search through
         while (allCustomers.length < 500 && hasMore) {
-          const params: Stripe.CustomerListParams = {
+          const searchParams: Stripe.CustomerListParams = {
             limit: 100,
           };
           if (cursor) {
-            params.starting_after = cursor;
+            searchParams.starting_after = cursor;
           }
           
-          const batch = await stripe.customers.list(params);
+          const batch = await stripe.customers.list(searchParams);
           allCustomers = allCustomers.concat(batch.data);
           hasMore = batch.has_more;
           if (batch.data.length > 0) {
@@ -307,41 +314,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
         
-        const filteredData = allCustomers.filter(customer => 
+        allCustomers = allCustomers.filter(customer => 
           customer.id.toLowerCase().includes(searchLower) ||
           customer.email?.toLowerCase().includes(searchLower) ||
           customer.name?.toLowerCase().includes(searchLower)
         );
-        
-        // Handle pagination of filtered results
+      } else {
+        const customers = await stripe.customers.list(params);
+        allCustomers = customers.data;
+      }
+
+      const enrichedCustomers = await Promise.all(
+        allCustomers.map(async (customer) => {
+          try {
+            const [charges, paymentIntents] = await Promise.all([
+              stripe.charges.list({ customer: customer.id, limit: 100 }),
+              stripe.paymentIntents.list({ customer: customer.id, limit: 100 })
+            ]);
+
+            const successfulCharges = charges.data.filter(c => c.paid && !c.refunded);
+            const totalSpent = successfulCharges.reduce((sum, c) => sum + c.amount, 0);
+            const totalRefunded = charges.data.reduce((sum, c) => sum + c.amount_refunded, 0);
+            const paymentCount = paymentIntents.data.filter(pi => pi.status === 'succeeded').length;
+            
+            const latestPayment = successfulCharges.length > 0 
+              ? Math.max(...successfulCharges.map(c => c.created))
+              : null;
+
+            return {
+              ...customer,
+              totalSpent,
+              totalRefunded,
+              paymentCount,
+              latestPayment,
+            };
+          } catch (error) {
+            return {
+              ...customer,
+              totalSpent: 0,
+              totalRefunded: 0,
+              paymentCount: 0,
+              latestPayment: null,
+            };
+          }
+        })
+      );
+
+      if (search) {
         const page = parseInt(startingAfter || '0');
         const startIdx = page * limit;
-        const paginatedData = filteredData.slice(startIdx, startIdx + limit);
-        const nextPage = (startIdx + limit < filteredData.length) ? (page + 1).toString() : null;
+        const paginatedData = enrichedCustomers.slice(startIdx, startIdx + limit);
+        const nextPage = (startIdx + limit < enrichedCustomers.length) ? (page + 1).toString() : null;
         
         res.json({
           data: paginatedData,
-          total: filteredData.length,
+          total: enrichedCustomers.length,
           hasMore: nextPage !== null,
           nextPage: nextPage,
         });
       } else {
-        // Regular list without search
-        const params: Stripe.CustomerListParams = {
-          limit: limit,
-        };
-
-        if (startingAfter) {
-          params.starting_after = startingAfter;
-        }
-
-        const customers = await stripe.customers.list(params);
-        const lastId = customers.data.length > 0 ? customers.data[customers.data.length - 1].id : null;
-
+        const lastId = enrichedCustomers.length > 0 ? enrichedCustomers[enrichedCustomers.length - 1].id : null;
         res.json({
-          data: customers.data,
-          total: customers.data.length,
-          hasMore: customers.has_more,
+          data: enrichedCustomers,
+          total: enrichedCustomers.length,
+          hasMore: allCustomers.length >= limit,
           lastId: lastId,
         });
       }

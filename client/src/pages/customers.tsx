@@ -62,7 +62,7 @@ export default function Customers() {
   const customerColumns = [
     {
       key: 'customer',
-      label: 'Customer',
+      label: 'Nom',
       className: 'w-[250px]',
       render: (customer: Customer) => (
         <div className="flex items-center gap-3">
@@ -73,7 +73,7 @@ export default function Customers() {
           </Avatar>
           <div className="flex flex-col min-w-0">
             <span className="font-medium truncate">
-              {customer.name || customer.email || 'Unnamed Customer'}
+              {customer.name || customer.email || 'Client anonyme'}
             </span>
             {customer.email && customer.name && (
               <span className="text-xs text-muted-foreground truncate">{customer.email}</span>
@@ -83,39 +83,61 @@ export default function Customers() {
       ),
     },
     {
-      key: 'id',
-      label: 'Customer ID',
-      className: 'font-mono text-xs w-[160px]',
-      render: (customer: Customer) => (
-        <span className="text-muted-foreground">{customer.id.slice(0, 18)}...</span>
-      ),
-    },
-    {
-      key: 'balance',
-      label: 'Balance',
-      className: 'w-[120px]',
-      render: (customer: Customer) => (
-        <span className={`font-semibold ${customer.balance < 0 ? 'text-red-600 dark:text-red-400' : ''}`}>
-          {formatCurrency(customer.balance, customer.currency || 'usd')}
-        </span>
-      ),
-    },
-    {
-      key: 'description',
-      label: 'Description',
+      key: 'email',
+      label: 'E-mail',
       className: 'w-[200px]',
       render: (customer: Customer) => (
-        <span className="text-sm text-muted-foreground truncate">
-          {customer.description || '-'}
+        <span className="text-sm truncate">
+          {customer.email || '-'}
         </span>
       ),
     },
     {
       key: 'created',
-      label: 'Created',
-      className: 'w-[160px]',
+      label: 'Créé le',
+      className: 'w-[140px]',
       render: (customer: Customer) => (
         <span className="text-sm text-muted-foreground">{formatDate(customer.created)}</span>
+      ),
+    },
+    {
+      key: 'totalSpent',
+      label: 'Total des dépenses',
+      className: 'w-[140px]',
+      render: (customer: Customer) => (
+        <span className="font-semibold text-green-600 dark:text-green-400">
+          {formatCurrency(customer.totalSpent || 0, customer.currency || 'eur')}
+        </span>
+      ),
+    },
+    {
+      key: 'paymentCount',
+      label: 'Paiements',
+      className: 'w-[100px] text-center',
+      render: (customer: Customer) => (
+        <span className="text-sm font-medium">
+          {customer.paymentCount || 0}
+        </span>
+      ),
+    },
+    {
+      key: 'totalRefunded',
+      label: 'Remboursements',
+      className: 'w-[140px]',
+      render: (customer: Customer) => (
+        <span className={`font-semibold ${(customer.totalRefunded || 0) > 0 ? 'text-red-600 dark:text-red-400' : ''}`}>
+          {formatCurrency(customer.totalRefunded || 0, customer.currency || 'eur')}
+        </span>
+      ),
+    },
+    {
+      key: 'latestPayment',
+      label: 'Dernier paiement',
+      className: 'w-[160px]',
+      render: (customer: Customer) => (
+        <span className="text-sm text-muted-foreground">
+          {customer.latestPayment ? formatDate(customer.latestPayment) : '-'}
+        </span>
       ),
     },
   ];
@@ -123,8 +145,8 @@ export default function Customers() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-semibold mb-2" data-testid="text-page-title">Customers</h1>
-        <p className="text-muted-foreground">View and manage customer information</p>
+        <h1 className="text-3xl font-semibold mb-2" data-testid="text-page-title">Clients</h1>
+        <p className="text-muted-foreground">Tous vos clients avec leurs statistiques de paiement</p>
       </div>
 
       {error && (
@@ -139,14 +161,14 @@ export default function Customers() {
         <CardHeader>
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
-              <CardTitle>Customer Directory</CardTitle>
-              <CardDescription>All customers from your Stripe account</CardDescription>
+              <CardTitle>Répertoire des clients</CardTitle>
+              <CardDescription>Tous vos clients Stripe avec statistiques enrichies</CardDescription>
             </div>
             <div className="flex gap-2">
               <div className="relative flex-1 md:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search customers..."
+                  placeholder="Rechercher par nom, email..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="pl-9"
@@ -164,7 +186,7 @@ export default function Customers() {
             data={customersData?.data || []}
             columns={customerColumns}
             isLoading={isLoading}
-            emptyMessage="No customers found"
+            emptyMessage="Aucun client trouvé"
             pagination={{
               hasMore: customersData?.hasMore || false,
               onNext: handleNext,

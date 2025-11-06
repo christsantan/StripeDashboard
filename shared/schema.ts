@@ -80,6 +80,10 @@ export const customerSchema = z.object({
   balance: z.number(),
   currency: z.string().nullable(),
   metadata: z.record(z.string()),
+  totalSpent: z.number().optional(),
+  totalRefunded: z.number().optional(),
+  paymentCount: z.number().optional(),
+  latestPayment: z.number().nullable().optional(),
 });
 
 export type Customer = z.infer<typeof customerSchema>;
